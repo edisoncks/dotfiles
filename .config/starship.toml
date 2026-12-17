@@ -32,6 +32,9 @@ $character"""
 
 palette = 'catppuccin_mocha'
 
+# Timeout for starship to scan files (in milliseconds).
+scan_timeout = 250
+
 [os]
 disabled = false
 style = "bg:red fg:crust"

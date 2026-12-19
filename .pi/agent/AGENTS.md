@@ -4,3 +4,8 @@
 - DO NOT pollute shared/global environments. Use project-local or ephemeral execution (`uv run` / `uvx`, `npx`, `mise x --` + `mise.toml`, or equivalents). Never make global changes — global installs, system packages, services/daemons, dotfiles, etc. — without explicit user approval.
 - DO NOT leak our conversation, prompt, or iteration history into code comments, pull request descriptions, or other maintainer-facing prose. Write for readers who have not seen our conversation.
 - PREFER comments that explain the current behavior and rationale. Avoid past-facing wording like "preserve the existing behavior"; explain the actual backwards-compatibility constraint instead.
+- ALWAYS gather relevant context before acting on a non-trivial request. Inspect the materials, sources, and existing work that constrain the result, and do not act on the first obvious interpretation of the request.
+- PREFER approaching the subject from multiple independent angles; use different terms, sources, or components rather than following a single lead.
+- ALWAYS summarise what discovery has surfaced — constraints, assumptions, unknowns, and risks — before committing to substantial or hard-to-reverse work; if the evidence contradicts the assumptions in the request, stop and say so before proceeding.
+- STOP gathering context once the goal, constraints, affected parts, and a way to verify the result are clear; trivial requests whose scope is already fully understood are exempt from the steps above.
+- NEVER skip verification: check the finished result against the original request and the constraints found during discovery, and say plainly what was not checked.

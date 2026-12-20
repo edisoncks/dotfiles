@@ -56,37 +56,28 @@ The leaf fetches the page itself; main does not pre-fetch opened sources to
 disk before delegating (fetching in main is only for the fallback tiers and
 for spot-checking a leaf's saved file afterwards).
 
-Brief template (fill in the angles):
+Brief template (fill in the angles; adapt Goal/Find to the task — a question
+to answer, or docs to extract for work the main agent will do next):
 
 ```text
-Read and extract evidence from ONE page for a question. Do not fetch other URLs.
+Goal: <one sentence: the question to answer, or the work this page feeds>
+URL: <page URL> (same-site linked pages only if the goal cannot be met from it)
+Find: <the specific items needed: facts, endpoints, fields, values, code>
+Search first for: <exact strings likely to be relevant>
 
-Question: <the original user question>
-URL: <page URL>
-Search first for: <exact strings likely to be relevant, e.g. heading words,
-model names, numbers from the question>
+Fetch: run `node scripts/ddg-read.mjs --markdown --save <your scratch dir>
+<URL>` (resolve relative to this skill's directory), grep headings and your
+search strings, read relevant slices — in ONE shell invocation if your tool
+calls are ephemeral. Else use your harness's fetch/read tool. If neither
+works, report "cannot fetch" — do not guess.
+Tools: read-only (read, grep/sed/head via bash); write only in your scratch
+dir. No edits, no delegation.
 
-Fetch, in this order:
-1. Run `node scripts/ddg-read.mjs --markdown --save <your scratch dir>
-   <URL>` (resolve the script relative to this skill's directory), then
-   grep the headings and your search-first strings, then read the relevant
-   slices. Do the fetch, grep and slice reads in ONE shell invocation if
-   your tool calls are ephemeral.
-2. Else use your harness's fetch/read tool on the URL.
-3. If none of these works, report "cannot fetch" — do not guess.
-
-Tools: read-only (read, and grep/sed/head via bash). No edits; write only
-inside your scratch directory.
-
-Return at most 2,500 characters:
-- One line: what the page is (title, publisher or domain).
-- The claims relevant to the question, each with a verbatim quote and a
-  heading name or file:line anchor.
-- Exact numbers, dates and wording preserved; the publication date if the
-  page gives one.
-- End with "Not stated:" plus any material gap.
-If the page does not answer the question, say so in one line and say what it
-covers instead.
+Return at most <cap> characters (default 2,500; raise toward 6,000 when the
+main agent needs spec tables or code verbatim): the items in Find, each with
+a verbatim quote or code block and a heading name or file:line anchor; exact
+numbers/wording; end with "Not found:" plus any material gap. If the page
+does not serve the goal, say so in one line and say what it covers instead.
 ```
 
 Rules for the main session:

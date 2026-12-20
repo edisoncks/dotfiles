@@ -19,6 +19,7 @@ set -uo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 MAX_CHARS=6000
+MAX_SET=0
 SAVE_DIR=""
 TIMEOUT=40
 URLS=()
@@ -29,7 +30,9 @@ usage: ddg-read.sh [options] URL [URL...]
 
   --max-chars N   characters of body text per page (default 6000)
   --save DIR      write one markdown file per page plus a manifest instead of
-                  printing text (better for long pages: read them with offset)
+                  printing text (better for long pages: read them with offset).
+                  Saved files hold the full extracted text unless --max-chars
+                  is given explicitly.
   --timeout S     per-page navigation timeout (default 40)
   -h, --help      this message
 EOF
@@ -39,7 +42,7 @@ die_usage() { echo "ddg-read.sh: $1" >&2; echo "try --help" >&2; exit 64; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --max-chars) [ $# -ge 2 ] || die_usage "--max-chars needs a value"; MAX_CHARS="$2"; shift 2 ;;
+    --max-chars) [ $# -ge 2 ] || die_usage "--max-chars needs a value"; MAX_CHARS="$2"; MAX_SET=1; shift 2 ;;
     --save)      [ $# -ge 2 ] || die_usage "--save needs a directory"; SAVE_DIR="$2"; shift 2 ;;
     --timeout)   [ $# -ge 2 ] || die_usage "--timeout needs a value"; TIMEOUT="$2"; shift 2 ;;
     -h|--help)   usage; exit 0 ;;
@@ -54,6 +57,14 @@ case "$TIMEOUT"   in ''|*[!0-9]*) die_usage "--timeout must be a positive intege
 [ "$MAX_CHARS" -ge 200 ] || die_usage "--max-chars must be at least 200"
 command -v obscura >/dev/null 2>&1 || { echo "ddg-read.sh: obscura not found on PATH" >&2; exit 3; }
 
+# Printed output is capped at --max-chars (default 6000). A saved file is read
+# back locally with offset/limit, so it holds the full extracted text (0 = no
+# in-page truncation) unless the caller set --max-chars explicitly.
+EXTRACT_MAX="$MAX_CHARS"
+if [ -n "$SAVE_DIR" ] && [ "$MAX_SET" -eq 0 ]; then
+  EXTRACT_MAX=0
+fi
+
 # Strip boilerplate, prefer the main content region, then truncate in-page so
 # we only transfer what we need.
 STRIP_JS='(() => {
@@ -62,13 +73,13 @@ STRIP_JS='(() => {
   let t = (main.innerText || "").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
   if (!t) t = (document.body.innerText || "").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
   if (!t) return "(no readable text extracted from this page)";
-  if (t.length > __MAX__) {
+  if (__MAX__ > 0 && t.length > __MAX__) {
     const full = t.length;
     t = t.slice(0, __MAX__) + "\n\n[... truncated: showing __MAX__ of " + full + " characters ...]";
   }
   return t;
 })()'
-STRIP_JS="${STRIP_JS//__MAX__/$MAX_CHARS}"
+STRIP_JS="${STRIP_JS//__MAX__/$EXTRACT_MAX}"
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT

@@ -49,7 +49,8 @@ Options: `--max-chars N` (default 6000), `--save DIR`, `--timeout S`.
   one authoritative page is enough for a single fact or a definition.
 - Prefer the pages behind the best titles over more searches.
 - For long pages, use `--save DIR` and then `read` the individual files with
-  offset/limit instead of pulling everything into the conversation.
+  offset/limit instead of pulling everything into the conversation. A saved
+  file holds the full extracted text unless you also pass `--max-chars`.
 - A URL that fails is reported as `[failed: …]` and does not spoil the batch.
   Say so if it changes what you could verify.
 

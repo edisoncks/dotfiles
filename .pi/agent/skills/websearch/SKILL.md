@@ -84,11 +84,25 @@ Rules for the main session:
 - Spot-check the load-bearing quotes: when the subagent reports a persistent
   saved path, read the lines around its anchors yourself before relying on
   them. Otherwise rely on the verbatim quotes and name the URL in your answer.
-- Fallback ladder when delegation is unavailable or a report comes back empty,
-  off-brief or `cannot fetch`: fetch to a file yourself with
-  `scripts/ddg-read.sh --save DIR <URL>` (Markdown by default), then grep the
-  headings and `read` the relevant slices with offset/limit. A saved file
-  holds the full page unless you also pass `--max-chars`.
+- Fallback ladder when native delegation is unavailable or a report comes back
+  empty, off-brief or `cannot fetch`:
+  1. **Same-harness headless CLI as a leaf reader.** Run your own harness's CLI
+     in non-interactive mode with the same brief added: "You are a leaf
+     reader. Do not spawn agents or tasks. Use only bash and read." Pi
+     example: `timeout 180 pi -p --no-session --no-mcp --no-skills
+     --no-context-files --tools read,bash --thinking low @brief.txt` (other
+     harnesses: check `<cli> --help` for the equivalent flags). In Pocket, the
+     native subagent above is the same-harness path; invoking a separate `pi`
+     binary there counts as cross-harness. Capture output to a file and read
+     back at most 3,000 characters.
+  2. **Never another vendor's CLI silently.** If only a different agent CLI is
+     installed, ask the user first, naming the binary and model — another
+     vendor's CLI changes account, billing and provider. No approval, no
+     cross-harness run.
+  3. Fetch to a file yourself with `scripts/ddg-read.sh --save DIR <URL>`
+     (Markdown by default), then grep the headings and `read` the relevant
+     slices with offset/limit. A saved file holds the full page unless you
+     also pass `--max-chars`.
 - `scripts/ddg-read.sh` defaults to whole-page Markdown with nothing stripped
   (`--markdown` is the same thing, spelled out). `--text` opts into the older
   stripped plain-text extraction: shorter, but the strip can remove valid

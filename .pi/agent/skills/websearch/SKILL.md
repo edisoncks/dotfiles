@@ -43,6 +43,9 @@ Default: do not read pages into the main session's context. For each source,
 spawn a subagent — whatever mechanism your harness provides (subagent, task or
 background-agent tool) — to fetch the page, read it, and return a bounded
 evidence report. One subagent per URL, in parallel when the harness allows.
+The leaf fetches the page itself; main does not pre-fetch opened sources to
+disk before delegating (fetching in main is only for the fallback tiers and
+for spot-checking a leaf's saved file afterwards).
 
 Brief template (fill in the angles):
 
@@ -51,16 +54,17 @@ Read and extract evidence from ONE page for a question. Do not fetch other URLs.
 
 Question: <the original user question>
 URL: <page URL>
-Saved file (if any): <persistent path, or none>
+Search first for: <exact strings likely to be relevant, e.g. heading words,
+model names, numbers from the question>
 
 Fetch, in this order:
-1. If the saved file is readable, read it.
-2. Else run this skill's scripts/ddg-read.sh --markdown --save <your scratch
+1. Run this skill's scripts/ddg-read.sh --markdown --save <your scratch
    dir> <URL> (resolve the script relative to this skill's directory), then
-   grep the headings and read the relevant slices. Do the fetch, grep and
-   slice reads in ONE shell invocation if your tool calls are ephemeral.
-3. Else use your harness's fetch/read tool on the URL.
-4. If none of these works, report "cannot fetch" — do not guess.
+   grep the headings and your search-first strings, then read the relevant
+   slices. Do the fetch, grep and slice reads in ONE shell invocation if
+   your tool calls are ephemeral.
+2. Else use your harness's fetch/read tool on the URL.
+3. If none of these works, report "cannot fetch" — do not guess.
 
 Tools: read-only (read, and grep/sed/head via bash). No edits; write only
 inside your scratch directory.
@@ -85,20 +89,53 @@ Rules for the main session:
   saved path, read the lines around its anchors yourself before relying on
   them. Otherwise rely on the verbatim quotes and name the URL in your answer.
 - Fallback ladder when native delegation is unavailable or a report comes back
-  empty, off-brief or `cannot fetch`:
-  1. **Same-harness headless CLI as a leaf reader.** Run your own harness's CLI
-     in non-interactive mode with the same brief added: "You are a leaf
-     reader. Do not spawn agents or tasks. Use only bash and read." Pi
-     example: `timeout 180 pi -p --no-session --no-mcp --no-skills
-     --no-context-files --tools read,bash --thinking low @brief.txt` (other
-     harnesses: check `<cli> --help` for the equivalent flags). In Pocket, the
-     native subagent above is the same-harness path; invoking a separate `pi`
-     binary there counts as cross-harness. Capture output to a file and read
-     back at most 3,000 characters.
-  2. **Never another vendor's CLI silently.** If only a different agent CLI is
-     installed, ask the user first, naming the binary and model — another
-     vendor's CLI changes account, billing and provider. No approval, no
-     cross-harness run.
+  empty, off-brief or `cannot fetch`. Work down it **in order**: attempt each
+  tier before moving to the next. Move down only on *observed* failure of
+  that tier (non-zero exit, timeout, empty or off-brief report, `cannot
+  fetch`). Predicted slowness or unreliability is not a failure — do not
+  substitute a lower tier on a forecast. Invocation errors are not leaf
+  failures: if a headless run dies before the leaf starts (brief/report file
+  not found, cwd/path mistake), fix the paths to absolute and retry the same
+  tier once; descend only if the retry also fails, or the leaf itself
+  reports `cannot fetch`/empty/off-brief. The ladder applies **per source
+  URL**: a failure on one URL never demotes later URLs — each new source
+  starts again at the highest tier.
+  1. **Identify your host, then use its headless CLI.** Check your own tool
+     list and system prompt first — seconds, no shell investigation:
+     - A native subagent/task tool is present: you are in a harness with
+       built-in delegation (e.g. Pocket). Use the delegation above; this
+       ladder is not for you.
+     - No native delegation tool: you are inside the bare harness CLI itself
+       (e.g. Pi CLI), so its headless mode is same-harness by definition.
+       Attempt it as a leaf reader:
+       a. Write the brief template above to a scratch file, adding: "You are
+          a leaf reader. Do not spawn agents or tasks. Use only bash and
+          read."
+       b. Run it headless, capturing output to a file. Pi example:
+          `timeout 300 pi -p --no-session --no-mcp --no-skills
+          --no-context-files --tools read,bash --thinking low
+          @/abs/path/brief.txt > /abs/path/report.txt 2> /abs/path/err.txt`
+          (other harnesses: check `<cli> --help` for the equivalent flags).
+          Use absolute paths for brief, report and error files, especially
+          in parallel: a leading `cd DIR && job1 & job2 &` binds the `cd`
+          only to job1's subshell, so job2 runs in the original cwd and
+          loses every relative path. Safe shape: `(job1 with absolute
+          paths) & (job2 with absolute paths) & wait`. This is an ordinary
+          subprocess — it works inside codemode bash calls too. Set your
+          bash/codemode tool timeout above the inner timeout (≥360 s for
+          the Pi example): fetching a large page plus slice reads takes
+          minutes.
+       c. Read back at most 3,000 characters of the report file — never the
+          whole capture into your context.
+     Do not skip this tier over cross-harness concerns once the second case
+     matches: the same binary as your host never needs approval.
+  2. **Never another vendor's CLI silently.** Approval is needed only when the
+     binary's vendor differs from the host identified in rule 1. If only a
+     different agent CLI is installed, ask the user first, naming the binary
+     and model — another vendor's CLI changes account, billing and provider.
+     No approval, no cross-harness run. Pocket-hosted sessions only: there a
+     separate `pi` binary differs from the host (Pocket), so it falls under
+     this rule.
   3. Fetch to a file yourself with `scripts/ddg-read.sh --save DIR <URL>`
      (Markdown by default), then grep the headings and `read` the relevant
      slices with offset/limit. A saved file holds the full page unless you

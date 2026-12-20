@@ -2,11 +2,18 @@
 # ddg-read.sh — open result pages and get their real content.
 # Part of the `websearch` skill; see ../SKILL.md.
 #
-# Extraction is innerText after stripping boilerplate (nav/header/footer/aside/
-# form/scripts), preferring <main>/<article> when present. Measured against
-# --dump markdown and raw innerText on Wikipedia, docs.python.org and Real
-# Python: this was the only variant whose first line was prose instead of
-# navigation.
+# Default extraction is obscura's whole-page Markdown dump (--dump markdown),
+# with nothing stripped: links, tables and code survive, and so do cookie
+# banners and navigation. Stripping was measured to delete valid content on
+# real pages (a page title inside <header>, a data-source <footer> inside
+# <main>, chart <svg> text, an aria-hidden data table), so brevity is opt-in:
+#
+# --text selects the older variant: innerText after stripping boilerplate
+# (nav/header/footer/aside/form/scripts), preferring <main>/<article> when
+# present. It is shorter and its first line is prose, but the strip can
+# remove valid content.
+#
+# A URL whose Markdown dump is empty falls back to the text extraction.
 #
 # exit 0  ok (a failing individual URL is reported inline, not fatal)
 # exit 2  DuckDuckGo-style bot challenge (not expected on ordinary pages)
@@ -20,6 +27,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 MAX_CHARS=6000
 MAX_SET=0
+MARKDOWN=1
 SAVE_DIR=""
 TIMEOUT=40
 URLS=()
@@ -29,6 +37,9 @@ usage() {
 usage: ddg-read.sh [options] URL [URL...]
 
   --max-chars N   characters of body text per page (default 6000)
+  --markdown      whole-page Markdown, nothing stripped (also the default)
+  --text          stripped plain text (innerText; shorter, but the strip can
+                  remove valid content)
   --save DIR      write one markdown file per page plus a manifest instead of
                   printing text (better for long pages: read them with offset).
                   Saved files hold the full extracted text unless --max-chars
@@ -45,6 +56,8 @@ while [ $# -gt 0 ]; do
     --max-chars) [ $# -ge 2 ] || die_usage "--max-chars needs a value"; MAX_CHARS="$2"; MAX_SET=1; shift 2 ;;
     --save)      [ $# -ge 2 ] || die_usage "--save needs a directory"; SAVE_DIR="$2"; shift 2 ;;
     --timeout)   [ $# -ge 2 ] || die_usage "--timeout needs a value"; TIMEOUT="$2"; shift 2 ;;
+    --markdown)  MARKDOWN=1; shift ;;
+    --text)      MARKDOWN=0; shift ;;
     -h|--help)   usage; exit 0 ;;
     --*)         die_usage "unknown option: $1" ;;
     *)           URLS+=("$1"); shift ;;
@@ -84,6 +97,69 @@ STRIP_JS="${STRIP_JS//__MAX__/$EXTRACT_MAX}"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
+# Markdown path (the default): dump the whole page, then normalise entries
+# to the scrape JSON shape the formatter at the bottom consumes.
+if [ "$MARKDOWN" -eq 1 ]; then
+  : > "$TMP/md-entries.jsonl"
+  md_i=0
+  for md_url in "${URLS[@]}"; do
+    md_i=$((md_i + 1))
+    [ "$md_i" -gt 1 ] && sleep 1
+    mrc=0
+    mout="$(obscura --stealth --obey-robots fetch "$md_url" --dump markdown --timeout "$TIMEOUT" -q 2>"$TMP/mderr")" || mrc=$?
+    if [ "$mrc" -ne 0 ]; then
+      if grep -qi 'Blocked by robots.txt' "$TMP/mderr"; then
+        echo "ddg-read.sh: robots.txt disallows $md_url — refusing to fetch it. Do not work around this." >&2
+        grep -i 'Blocked by robots.txt' "$TMP/mderr" >&2
+        exit 4
+      fi
+      python3 - "$md_url" "$(tr '\n' ' ' <"$TMP/mderr" | head -c 200)" >> "$TMP/md-entries.jsonl" <<'PY'
+import json, sys
+print(json.dumps({"url": sys.argv[1], "error": sys.argv[2].strip() or "markdown fetch failed"}))
+PY
+      continue
+    fi
+    printf '%s' "$mout" > "$TMP/body.md"
+    if grep -q '[^[:space:]]' "$TMP/body.md"; then
+      python3 - "$md_url" "$TMP/body.md" "$EXTRACT_MAX" >> "$TMP/md-entries.jsonl" <<'PY'
+import json, re, sys
+url, path, max_chars = sys.argv[1], sys.argv[2], int(sys.argv[3])
+text = open(path).read().strip()
+title = ""
+for line in text.splitlines():
+    m = re.match(r"#\s+(.+?)\s*$", line.strip())
+    if m:
+        title = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", m.group(1)).replace("**", "").strip().rstrip("¶").strip()[:200]
+        break
+if max_chars > 0 and len(text) > max_chars:
+    text = text[:max_chars] + f"\n\n[... truncated: showing {max_chars} of {len(text)} characters ...]"
+print(json.dumps({"title": title, "url": url, "eval": text}))
+PY
+    else
+      sleep 1
+      fb_rc=0
+      fb_out="$(obscura --stealth --obey-robots scrape "$md_url" --eval "$STRIP_JS" --format json --quiet --timeout "$TIMEOUT" 2>"$TMP/mderr")" || fb_rc=$?
+      if [ "$fb_rc" -eq 0 ] && printf '%s' "$fb_out" | python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+r = (data.get("results") or [{}])[0]
+t = (r.get("eval") or "").strip()
+if not t:
+    sys.exit(1)
+print(json.dumps({"title": r.get("title") or "", "url": r.get("url") or sys.argv[1], "eval": t}))
+' "$md_url" >> "$TMP/md-entries.jsonl"; then
+        :
+      else
+        python3 -c 'import json, sys; print(json.dumps({"url": sys.argv[1], "error": "empty markdown extraction; text fallback failed"}))' "$md_url" >> "$TMP/md-entries.jsonl"
+      fi
+    fi
+  done
+  python3 - "$TMP/md-entries.jsonl" "$TMP/out.json" <<'PY'
+import json, sys
+entries = [json.loads(line) for line in open(sys.argv[1]) if line.strip()]
+json.dump({"results": entries}, open(sys.argv[2], "w"))
+PY
+else
 out="$(obscura --stealth --obey-robots scrape "${URLS[@]}" \
          --eval "$STRIP_JS" --format json --quiet --timeout "$TIMEOUT" 2>"$TMP/err")"
 rc=$?
@@ -99,6 +175,7 @@ if [ "$rc" -ne 0 ]; then
 fi
 
 printf '%s' "$out" > "$TMP/out.json"
+fi
 
 python3 - "$TMP/out.json" "$SAVE_DIR" "$MAX_CHARS" <<'PY'
 import json, os, re, sys, unicodedata

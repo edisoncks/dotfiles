@@ -37,26 +37,73 @@ paper itself. Treat aggregators, listicles and content farms as last resort.
 Re-query rather than page deeper — page 2 of a fuzzy query mostly repeats page 1.
 `site:`, quotes and narrower terms usually help more.
 
-## 2. Open the sources
+## 2. Open the sources through a delegated reader
 
-```bash
-scripts/ddg-read.sh https://docs.example.org/page https://github.com/org/repo/releases
+Default: do not read pages into the main session's context. For each source,
+spawn a subagent — whatever mechanism your harness provides (subagent, task or
+background-agent tool) — to fetch the page, read it, and return a bounded
+evidence report. One subagent per URL, in parallel when the harness allows.
+
+Brief template (fill in the angles):
+
+```text
+Read and extract evidence from ONE page for a question. Do not fetch other URLs.
+
+Question: <the original user question>
+URL: <page URL>
+Saved file (if any): <persistent path, or none>
+
+Fetch, in this order:
+1. If the saved file is readable, read it.
+2. Else run this skill's scripts/ddg-read.sh --markdown --save <your scratch
+   dir> <URL> (resolve the script relative to this skill's directory), then
+   grep the headings and read the relevant slices. Do the fetch, grep and
+   slice reads in ONE shell invocation if your tool calls are ephemeral.
+3. Else use your harness's fetch/read tool on the URL.
+4. If none of these works, report "cannot fetch" — do not guess.
+
+Tools: read-only (read, and grep/sed/head via bash). No edits; write only
+inside your scratch directory.
+
+Return at most 2,500 characters:
+- One line: what the page is (title, publisher or domain).
+- The claims relevant to the question, each with a verbatim quote and a
+  heading name or file:line anchor.
+- Exact numbers, dates and wording preserved; the publication date if the
+  page gives one.
+- End with "Not stated:" plus any material gap.
+If the page does not answer the question, say so in one line and say what it
+covers instead.
 ```
 
-Options: `--max-chars N` (default 6000), `--save DIR`, `--timeout S`.
+Rules for the main session:
 
 - Choose depth yourself. Two to five pages is normal for a factual question;
   one authoritative page is enough for a single fact or a definition.
 - Prefer the pages behind the best titles over more searches.
-- For long pages, use `--save DIR` and then `read` the individual files with
-  offset/limit instead of pulling everything into the conversation. A saved
-  file holds the full extracted text unless you also pass `--max-chars`.
-- A URL that fails is reported as `[failed: …]` and does not spoil the batch.
-  Say so if it changes what you could verify.
+- Spot-check the load-bearing quotes: when the subagent reports a persistent
+  saved path, read the lines around its anchors yourself before relying on
+  them. Otherwise rely on the verbatim quotes and name the URL in your answer.
+- Fallback ladder when delegation is unavailable or a report comes back empty,
+  off-brief or `cannot fetch`: fetch to a file yourself with
+  `scripts/ddg-read.sh --save DIR <URL>` (Markdown by default), then grep the
+  headings and `read` the relevant slices with offset/limit. A saved file
+  holds the full page unless you also pass `--max-chars`.
+- `scripts/ddg-read.sh` defaults to whole-page Markdown with nothing stripped
+  (`--markdown` is the same thing, spelled out). `--text` opts into the older
+  stripped plain-text extraction: shorter, but the strip can remove valid
+  content, so use it only when brevity matters more than completeness.
+  `--max-chars N` caps printed output (default 6000); `--save DIR` writes
+  files plus a manifest instead of printing.
+- A URL that fails — fetch error, robots refusal, or a subagent `cannot fetch`
+  — is reported as such and does not spoil the other sources. Say so if it
+  changes what you could verify.
 
 ## 3. Answer
 
-- Answer from what you actually read, not from the snippets.
+- Answer from verified evidence — subagent reports, spot-checked where a
+  saved file allows it — not from snippets, and not from a report you have
+  reason to doubt: re-read that source yourself.
 - Name the URLs you used, so the user can check them.
 - If the sources disagree or you only found weak ones, say that plainly.
 - Never present a snippet, or an obviously stale page, as settled fact.

@@ -62,14 +62,17 @@ obscura --stealth --obey-robots fetch "https://lite.duckduckgo.com/lite/?q=test"
   its `noindex` is honoured). Verified: `--obey-robots` still returns results.
 - `duckduckgo.com/robots.txt` → `Disallow: /lite`, `Disallow: /html`. Do not
   move the search there.
-- A refusal looks like this, on stderr, before any page renders:
+- A `fetch` refusal looks like this, on stderr, before any page renders:
 
   ```
   Error: Failed to navigate to <url>: Network error: Blocked by robots.txt: <url>
   ```
 
-  exit code `1`. That is why both scripts detect it from stderr and exit `4`
-  instead of retrying, rehosting, or turning up stealth.
+  exit code `1`. `scrape` instead exits `0` and puts
+  `Network error: Blocked by robots.txt: <url>` in that URL's `error` field.
+  Both scripts detect either form and exit `4` instead of retrying, rehosting,
+  or turning up stealth. A refusal for one URL does not discard results for the
+  other URLs.
 
 ## Extractor output
 

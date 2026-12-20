@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const EXTRACT_JS = path.join(SCRIPT_DIR, "ddg-extract.js");
 
-const BASE = process.env.WEBSEARCH_BASE || "https://lite.duckduckgo.com/lite/";
+const BASE = (process.env.WEBSEARCH_BASE || "https://lite.duckduckgo.com/lite/").replace(/\/?$/, "/");
 let pages = 1;
 let max = 0;
 let timeout = 30;
@@ -67,7 +67,7 @@ for (let i = 0; i < argv.length; i++) {
 if (!query) dieUsage("no query given");
 if (!/^\d+$/.test(String(pages)) || Number(pages) < 1) dieUsage("--pages must be a positive integer");
 if (!/^\d+$/.test(String(max))) dieUsage("--max must be a non-negative integer");
-if (!/^\d+$/.test(String(timeout))) dieUsage("--timeout must be a positive integer");
+if (!/^\d+$/.test(String(timeout)) || Number(timeout) < 1) dieUsage("--timeout must be a positive integer");
 pages = Number(pages); max = Number(max); timeout = Number(timeout);
 
 let extractJs;
@@ -124,16 +124,13 @@ async function main() {
             return 3;
         }
         const state = record.state;
-        if (state === "robots-denied") {
-            process.stderr.write(`ddg-search.mjs: robots.txt disallows ${BASE} — refusing to search. Do not work around this.\n`);
-            return 4;
-        }
         if (state === "challenge") {
             process.stderr.write("ddg-search.mjs: DuckDuckGo served a bot challenge instead of results.\n");
             process.stderr.write("Wait ~30 seconds (it clears by itself), then try again — once, not in a loop.\n");
             return 2;
         }
         records.push(record);
+        if (state === "empty") break;
         if (pageI + 1 < pages) await delay(1000);
     }
 
@@ -151,22 +148,19 @@ async function main() {
     const sponsored = merged.filter((r) => r.sponsored).length;
     let shown = merged.filter((r) => !(noAds && r.sponsored));
     if (max) shown = shown.slice(0, max);
+    const sponsoredShown = shown.filter((r) => r.sponsored).length;
 
     let state = "ok";
-    if (states.includes("challenge")) state = "challenge";
-    else if (!usable) state = states.includes("unknown") ? "unknown" : "empty";
+    if (!usable) state = states.includes("unknown") ? "unknown" : "empty";
     else if (states.includes("unknown")) state = "partial";
     else if (!merged.length) state = "empty";
 
     if (asJson) {
         process.stdout.write(JSON.stringify({
-            query, pages, state,
+            query, pages, pagesFetched: records.length, state,
             count: shown.length, found: merged.length,
             sponsored, results: shown,
         }, null, 2) + "\n");
-    } else if (state === "challenge") {
-        process.stdout.write(`search "${query}": DuckDuckGo served a bot challenge, not results.\n`);
-        process.stdout.write("Wait ~30 seconds and run the search again once.\n");
     } else if (state === "empty") {
         process.stdout.write(`search "${query}": no results.\n`);
         process.stdout.write("Try different terms, drop operators, or fewer filters.\n");
@@ -175,9 +169,9 @@ async function main() {
         for (const rec of records) {
             if (rec.excerpt) process.stdout.write(`  excerpt: ${String(rec.excerpt).slice(0, 300)}\n`);
         }
-        process.stdout.write("Re-inspect with: obscura --stealth fetch \"<search url>\" --dump html\n");
+        process.stdout.write("Re-inspect with: obscura --stealth --obey-robots fetch \"<search url>\" --dump html\n");
     } else {
-        process.stdout.write(`search "${query}": ${shown.length} of ${merged.length} results (${pages} page${pages !== 1 ? "s" : ""}${noAds ? ", ads hidden" : ""})\n\n`);
+        process.stdout.write(`search "${query}": ${shown.length} of ${merged.length} results (${records.length} page${records.length !== 1 ? "s" : ""}${noAds ? ", ads hidden" : ""})\n\n`);
         shown.forEach((r, idx) => {
             const tag = r.sponsored ? " [sponsored]" : "";
             process.stdout.write(`${idx + 1}. ${r.title}${tag}\n   ${r.url}\n`);
@@ -187,8 +181,8 @@ async function main() {
             }
             process.stdout.write("\n");
         });
-        if (sponsored && !noAds) {
-            process.stdout.write(`(${sponsored} sponsored result${sponsored !== 1 ? "s" : ""} included; use --no-ads to hide)\n`);
+        if (sponsoredShown && !noAds) {
+            process.stdout.write(`(${sponsoredShown} sponsored result${sponsoredShown !== 1 ? "s" : ""} included; use --no-ads to hide)\n`);
         }
         if (state === "partial") {
             process.stdout.write("(one page came back unrecognised; remaining results shown)\n");

@@ -147,8 +147,9 @@ Rules for the main session:
   `--max-chars N` caps printed output (default 6000); `--save DIR` writes
   files plus a manifest instead of printing.
 - A URL that fails — fetch error, robots refusal, or a subagent `cannot fetch`
-  — is reported as such and does not spoil the other sources. Say so if it
-  changes what you could verify.
+  — is reported as such and does not spoil the other sources (the script still
+  exits 4 when robots.txt refused any of them). Say so if it changes what you
+  could verify.
 
 ## 3. Answer
 
@@ -170,4 +171,4 @@ Rules for the main session:
 
 For screenshots, proxies, CDP sessions, or scraping many URLs at once, use the
 `obscura` skill directly instead of the scripts here. The search hostname can be
-overridden with `WEBSEARCH_BASE` (used by the tests).
+overridden with `WEBSEARCH_BASE`.

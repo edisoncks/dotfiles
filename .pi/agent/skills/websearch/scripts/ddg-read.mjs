@@ -15,10 +15,16 @@
 //
 // A URL whose Markdown dump is empty falls back to the text extraction.
 //
+// The Markdown fetch injects a small heading carrying document.title (base64
+// encoded) before dumping, then removes it before output, so pages without an
+// H1 still get a real title in the manifest. Pages are fetched one at a time
+// with a 1s gap; a failure or robots refusal on one URL never discards the
+// other URLs' results.
+//
 // exit 0  ok (a failing individual URL is reported inline, not fatal)
-// exit 2  DuckDuckGo-style bot challenge (not expected on ordinary pages)
 // exit 3  all URLs failed, or obscura/parse failure
-// exit 4  robots.txt disallows a requested URL — do not work around it
+// exit 4  robots.txt disallowed at least one requested URL — do not work
+//         around it; other URLs are still read and reported
 // exit 64 bad usage
 
 import { spawn } from "node:child_process";
@@ -72,7 +78,7 @@ for (let i = 0; i < argv.length; i++) {
 
 if (!urls.length) dieUsage("no URL given");
 if (!/^\d+$/.test(String(maxChars))) dieUsage("--max-chars must be a positive integer");
-if (!/^\d+$/.test(String(timeout))) dieUsage("--timeout must be a positive integer");
+if (!/^\d+$/.test(String(timeout)) || Number(timeout) < 1) dieUsage("--timeout must be a positive integer");
 maxChars = Number(maxChars); timeout = Number(timeout);
 if (maxChars < 200) dieUsage("--max-chars must be at least 200");
 
@@ -97,6 +103,28 @@ const STRIP_JS = `(() => {
   return t;
 })()`.replaceAll("__MAX__", String(extractMax));
 
+const TITLE_MARK = "__WS_TITLE__";
+const ROBOTS_MSG = "robots.txt disallows this URL — refusing to fetch it; do not work around it";
+
+// Inject a heading carrying document.title (base64) before the Markdown dump
+// so pages without an H1 still get a title; stripTitleMarker() removes it.
+const TITLE_EVAL = `(() => {
+  try {
+    const t = document.title || "";
+    let b64 = "";
+    if (t) {
+      const bytes = new TextEncoder().encode(t);
+      let latin = "";
+      for (const b of bytes) latin += String.fromCharCode(b);
+      b64 = btoa(latin);
+    }
+    const h = document.createElement("h1");
+    h.textContent = ${JSON.stringify(TITLE_MARK)} + (b64 ? " " + b64 : "");
+    (document.body || document.documentElement).prepend(h);
+  } catch (e) {}
+  return "";
+})()`;
+
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 const flat = (s, n) => String(s).replace(/\s+/g, " ").trim().slice(0, n);
 const robotsHit = (err) => /blocked by robots\.txt/i.test(err);
@@ -117,11 +145,40 @@ function parseMaybeDouble(raw) {
     return typeof v === "string" ? JSON.parse(v) : v;
 }
 
-function robotsRefusal(url, err) {
-    process.stderr.write(`ddg-read.mjs: robots.txt disallows ${url} — refusing to fetch it. Do not work around this.\n`);
-    for (const line of err.split("\n")) {
-        if (/blocked by robots\.txt/i.test(line)) process.stderr.write(`${line}\n`);
+function robotsEntry(url) {
+    return { url, error: ROBOTS_MSG, robots: true };
+}
+
+function decodeTitle(b64) {
+    if (!b64) return "";
+    try {
+        return Buffer.from(b64, "base64").toString("utf8").trim();
+    } catch {
+        return "";
     }
+}
+
+function stripTitleMarker(raw) {
+    const lines = raw.split("\n");
+    for (let i = 0; i < lines.length; i++) {
+        const m = lines[i].trim().match(/^#\s+__WS_TITLE__(?:\s+([A-Za-z0-9+/=]+))?\s*$/);
+        if (!m) continue;
+        const title = decodeTitle(m[1] || "");
+        lines.splice(i, 1);
+        if (i < lines.length && lines[i].trim() === "") lines.splice(i, 1);
+        return { title, text: lines.join("\n").trim() };
+    }
+    return { title: "", text: raw.trim() };
+}
+
+function firstHeadingTitle(text) {
+    for (const line of text.split("\n")) {
+        const m = line.trim().match(/^#\s+(.+?)\s*$/);
+        if (m) {
+            return m[1].replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replaceAll("**", "").trim().replace(/¶+$/, "").trim().slice(0, 200);
+        }
+    }
+    return "";
 }
 
 async function markdownEntries() {
@@ -132,75 +189,87 @@ async function markdownEntries() {
         if (mdI > 1) await delay(1000);
         const res = await runObscura([
             "--stealth", "--obey-robots", "fetch", url,
-            "--dump", "markdown", "--timeout", String(timeout), "-q",
+            "--dump", "markdown", "--eval", TITLE_EVAL,
+            "--timeout", String(timeout), "-q",
         ]);
         if (res.code !== 0) {
             if (robotsHit(res.err)) {
-                robotsRefusal(url, res.err);
-                return { code: 4 };
+                entries.push(robotsEntry(url));
+                continue;
             }
             entries.push({ url, error: flat(res.err, 200) || "markdown fetch failed" });
             continue;
         }
-        const body = res.out;
-        if (/\S/.test(body)) {
-            const text0 = body.trim();
-            let title = "";
-            for (const line of text0.split("\n")) {
-                const m = line.trim().match(/^#\s+(.+?)\s*$/);
-                if (m) {
-                    title = m[1].replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replaceAll("**", "").trim().replace(/¶+$/, "").trim().slice(0, 200);
-                    break;
-                }
-            }
-            let text = text0;
+        const parsed = stripTitleMarker(res.out.trim());
+        let text = parsed.text;
+        if (text) {
+            const title = parsed.title || firstHeadingTitle(text);
             if (extractMax > 0 && text.length > extractMax) {
                 text = text.slice(0, extractMax) + `\n\n[... truncated: showing ${extractMax} of ${text.length} characters ...]`;
             }
             entries.push({ title, url, eval: text });
-        } else {
-            await delay(1000);
-            const fb = await runObscura([
-                "--stealth", "--obey-robots", "scrape", url,
-                "--eval", STRIP_JS, "--format", "json", "--quiet", "--timeout", String(timeout),
-            ]);
-            let entry = null;
-            if (fb.code === 0) {
-                try {
-                    const first = (parseMaybeDouble(fb.out).results || [{}])[0];
-                    const t = (first.eval || "").trim();
-                    if (t) entry = { title: first.title || "", url: first.url || url, eval: t };
-                } catch { /* fall through to the failed entry */ }
-            }
-            entries.push(entry || { url, error: "empty markdown extraction; text fallback failed" });
+            continue;
         }
+        await delay(1000);
+        const fb = await runObscura([
+            "--stealth", "--obey-robots", "scrape", url,
+            "--eval", STRIP_JS, "--format", "json", "--quiet", "--timeout", String(timeout),
+        ]);
+        let entry = null;
+        if (fb.code !== 0) {
+            entry = robotsHit(fb.err) ? robotsEntry(url) : { url, error: flat(fb.err, 200) || "text fallback failed" };
+        } else {
+            try {
+                const first = (parseMaybeDouble(fb.out).results || [])[0];
+                if (first && String(first.eval || "").trim()) {
+                    entry = { title: first.title || "", url: first.url || url, eval: first.eval };
+                } else {
+                    let err = first ? first.error : "";
+                    if (err && typeof err === "object") err = err.message || JSON.stringify(err);
+                    err = flat(err || "", 200);
+                    entry = err && robotsHit(err) ? robotsEntry(url) : { url, error: err || "empty markdown extraction; text fallback failed" };
+                }
+            } catch {
+                entry = { url, error: "could not parse text fallback output" };
+            }
+        }
+        entries.push(entry);
     }
     return { results: entries };
 }
 
 async function textResults() {
-    const res = await runObscura([
-        "--stealth", "--obey-robots", "scrape", ...urls,
-        "--eval", STRIP_JS, "--format", "json", "--quiet", "--timeout", String(timeout),
-    ]);
-    if (res.code !== 0) {
-        if (robotsHit(res.err)) {
-            process.stderr.write("ddg-read.mjs: robots.txt disallows one of the requested URLs — refusing to fetch it. Do not work around this.\n");
-            for (const line of res.err.split("\n")) {
-                if (/blocked by robots\.txt/i.test(line)) process.stderr.write(`${line}\n`);
-            }
-            return { code: 4 };
+    const results = [];
+    for (let i = 0; i < urls.length; i++) {
+        const url = urls[i];
+        if (i > 0) await delay(1000);
+        const res = await runObscura([
+            "--stealth", "--obey-robots", "scrape", url,
+            "--eval", STRIP_JS, "--format", "json", "--quiet", "--timeout", String(timeout),
+        ]);
+        if (res.code !== 0) {
+            results.push(robotsHit(res.err) ? robotsEntry(url) : { url, error: flat(res.err, 300) || `scrape failed (exit ${res.code})` });
+            continue;
         }
-        process.stderr.write(`ddg-read.mjs: scrape failed (exit ${res.code}): ${flat(res.err, 300)}\n`);
-        return { code: 3 };
+        let payload;
+        try {
+            payload = parseMaybeDouble(res.out);
+        } catch (e) {
+            results.push({ url, error: `could not parse scrape output: ${flat(e.message || e, 160)}` });
+            continue;
+        }
+        const first = (payload.results || [])[0];
+        if (first && String(first.eval || "").trim()) {
+            results.push({ title: first.title || "", url: first.url || url, eval: first.eval });
+            continue;
+        }
+        let err = first ? first.error : "";
+        if (err && typeof err === "object") err = err.message || JSON.stringify(err);
+        err = flat(err || "", 300);
+        const target = first?.url || url;
+        results.push(err && robotsHit(err) ? robotsEntry(target) : { url: target, error: err || "scrape returned no result" });
     }
-    try {
-        const payload = parseMaybeDouble(res.out);
-        return { results: payload.results || [] };
-    } catch (e) {
-        process.stderr.write(`ddg-read.mjs: could not parse scrape output: ${e.message}\n`);
-        return { code: 3 };
-    }
+    return { results };
 }
 
 function bodyOf(entry) {
@@ -223,12 +292,14 @@ function slugify(url, index) {
 function formatResults(results) {
     const saved = [];
     const failed = [];
+    const robotsURLs = [];
     results.forEach((entry, idx) => {
         const i = idx + 1;
         const url = entry.url || "";
         const title = (entry.title || "").trim() || "(untitled)";
         const [text, err] = bodyOf(entry);
         if (err) {
+            if (entry.robots) robotsURLs.push(url);
             failed.push([url, err]);
         } else if (saveDir) {
             saved.push([i, title, url, text]);
@@ -257,11 +328,15 @@ function formatResults(results) {
     for (const [url, err] of failed) {
         process.stdout.write(`[failed: ${url} — ${err}]\n`);
     }
+    if (robotsURLs.length) {
+        process.stderr.write(`ddg-read.mjs: robots.txt disallows ${robotsURLs.join(", ")} — refusing to fetch it. Do not work around this.\n`);
+    }
 
     if (!saved.length && !results.length) {
         process.stderr.write("ddg-read.mjs: scrape returned no results\n");
         return 3;
     }
+    if (robotsURLs.length) return 4;
     const ok = saveDir ? saved.length : results.filter((e) => bodyOf(e)[1] === null).length;
     if (ok === 0) {
         process.stderr.write("ddg-read.mjs: every URL failed\n");

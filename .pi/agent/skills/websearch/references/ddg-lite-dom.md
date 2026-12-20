@@ -80,5 +80,5 @@ obscura --stealth --obey-robots fetch "https://lite.duckduckgo.com/lite/?q=test"
  "results":[{"title":"…","url":"https://…","domain":"…","snippet":"…","sponsored":false}]}
 ```
 
-`ddg-search.sh` merges pages, de-dupes by URL (first wins), and prints either
+`ddg-search.mjs` merges pages, de-dupes by URL (first wins), and prints either
 text or `--json`.

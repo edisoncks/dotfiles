@@ -14,7 +14,7 @@ skill's directory.
 ## 1. Search
 
 ```bash
-scripts/ddg-search.sh "python asyncio timeout pattern"
+node scripts/ddg-search.mjs "python asyncio timeout pattern"
 ```
 
 Options: `--pages N` (default 1 — each page is one request), `--max N`,
@@ -39,8 +39,17 @@ Re-query rather than page deeper — page 2 of a fuzzy query mostly repeats page
 
 ## 2. Open the sources through a delegated reader
 
-Default: do not read pages into the main session's context. For each source,
-spawn a subagent — whatever mechanism your harness provides (subagent, task or
+**First opening action per source: attempt delegation before any direct
+fetch.** For each source, your first page-opening action must be a delegation
+attempt — a native subagent if your harness has one, otherwise its headless
+CLI as a leaf reader (fallback tier 1 below). Do not fetch the page yourself
+first, and do not skip the attempt because a direct fetch looks faster or
+safer: move down the ladder only on *observed* failure of the attempt (see
+fallback ladder). Running `ddg-read` yourself before any delegation attempt
+is a protocol violation, however convenient.
+
+Default: do not read pages into the main session's context. Spawn a subagent
+— whatever mechanism your harness provides (subagent, task or
 background-agent tool) — to fetch the page, read it, and return a bounded
 evidence report. One subagent per URL, in parallel when the harness allows.
 The leaf fetches the page itself; main does not pre-fetch opened sources to
@@ -58,8 +67,8 @@ Search first for: <exact strings likely to be relevant, e.g. heading words,
 model names, numbers from the question>
 
 Fetch, in this order:
-1. Run this skill's scripts/ddg-read.sh --markdown --save <your scratch
-   dir> <URL> (resolve the script relative to this skill's directory), then
+1. Run `node scripts/ddg-read.mjs --markdown --save <your scratch dir>
+   <URL>` (resolve the script relative to this skill's directory), then
    grep the headings and your search-first strings, then read the relevant
    slices. Do the fetch, grep and slice reads in ONE shell invocation if
    your tool calls are ephemeral.
@@ -136,11 +145,11 @@ Rules for the main session:
      No approval, no cross-harness run. Pocket-hosted sessions only: there a
      separate `pi` binary differs from the host (Pocket), so it falls under
      this rule.
-  3. Fetch to a file yourself with `scripts/ddg-read.sh --save DIR <URL>`
+  3. Fetch to a file yourself with `node scripts/ddg-read.mjs --save DIR <URL>`
      (Markdown by default), then grep the headings and `read` the relevant
      slices with offset/limit. A saved file holds the full page unless you
      also pass `--max-chars`.
-- `scripts/ddg-read.sh` defaults to whole-page Markdown with nothing stripped
+- `node scripts/ddg-read.mjs` defaults to whole-page Markdown with nothing stripped
   (`--markdown` is the same thing, spelled out). `--text` opts into the older
   stripped plain-text extraction: shorter, but the strip can remove valid
   content, so use it only when brevity matters more than completeness.

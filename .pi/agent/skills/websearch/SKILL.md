@@ -27,8 +27,8 @@ The output tells you the state of the search:
 | results listed | normal | go to step 2 |
 | no results | the query matched nothing | rephrase, drop operators |
 | partial results | some pages could not be parsed | listed results are still leads; mention the gap if it matters |
-| bot challenge (exit 2) | DuckDuckGo asked for a human | wait ~30 seconds once, then retry; if it repeats, tell the user instead of looping |
-| unexpected page (exit 3) | markup changed or fetch failed | re-inspect with `--dump html` (see `references/ddg-lite-dom.md`) |
+| bot challenge (exit 2) | DuckDuckGo asked for a human | with `--pages N`, results from pages already fetched are printed first; wait ~30 seconds once, then retry the rest; if it repeats, tell the user instead of looping |
+| unexpected page (exit 3) | markup changed or fetch failed | re-inspect with `obscura --stealth --obey-robots fetch "<search url>" --dump html` (see `references/ddg-lite-dom.md`) |
 | robots disallowed (exit 4) | the search host forbids this path | stop. Do not try another host, another user agent, or more stealth |
 
 Read every title and domain before picking. Prefer primary sources: official
@@ -41,13 +41,12 @@ Re-query rather than page deeper — page 2 of a fuzzy query mostly repeats page
 ## 2. Open the sources through a delegated reader
 
 **First opening action per source: attempt delegation before any direct
-fetch.** For each source, your first page-opening action must be a delegation
+fetch.** For each source, the first page-opening action must be a delegation
 attempt — a native subagent if your harness has one, otherwise its headless
 CLI as a leaf reader (fallback tier 1 below). Do not fetch the page yourself
-first, and do not skip the attempt because a direct fetch looks faster or
-safer: move down the ladder only on *observed* failure of the attempt (see
-fallback ladder). Running `ddg-read` yourself before any delegation attempt
-is a protocol violation, however convenient.
+first, and do not skip the attempt because a direct fetch looks faster:
+move down the ladder only on *observed* failure of the attempt (see fallback
+ladder).
 
 Default: do not read pages into the main session's context. Spawn a subagent
 — whatever mechanism your harness provides (subagent, task or
@@ -57,8 +56,9 @@ The leaf fetches the page itself; main does not pre-fetch opened sources to
 disk before delegating (fetching in main is only for the fallback tiers and
 for spot-checking a leaf's saved file afterwards).
 
-Brief template (fill in the angles; adapt Goal/Find to the task — a question
-to answer, or docs to extract for work the main agent will do next):
+Brief template (adapt Goal/Find to the task — a question to answer, or docs
+to extract for work the main agent will do next). Replace `<SKILL_DIR>` with
+this skill's absolute directory before sending the brief:
 
 ```text
 Goal: <one sentence: the question to answer, or the work this page feeds>
@@ -66,11 +66,11 @@ URL: <page URL> (same-site linked pages only if the goal cannot be met from it)
 Find: <the specific items needed: facts, endpoints, fields, values, code>
 Search first for: <exact strings likely to be relevant>
 
-Fetch: run `node scripts/ddg-read.mjs --markdown --save <your scratch dir>
-<URL>` (resolve relative to this skill's directory), grep headings and your
-search strings, read relevant slices — in ONE shell invocation if your tool
-calls are ephemeral. Else use your harness's fetch/read tool. If neither
-works, report "cannot fetch" — do not guess.
+Fetch: run `node <SKILL_DIR>/scripts/ddg-read.mjs --markdown --save <your
+scratch dir> <URL>`, grep headings and your search strings, read relevant
+slices — in ONE shell invocation if your tool calls are ephemeral. Else use
+your harness's fetch/read tool. If neither works, report "cannot fetch" — do
+not guess.
 Tools: read-only (read, grep/sed/head via bash); write only in your scratch
 dir. No edits, no delegation.
 
@@ -90,17 +90,13 @@ Rules for the main session:
   saved path, read the lines around its anchors yourself before relying on
   them. Otherwise rely on the verbatim quotes and name the URL in your answer.
 - Fallback ladder when native delegation is unavailable or a report comes back
-  empty, off-brief or `cannot fetch`. Work down it **in order**: attempt each
-  tier before moving to the next. Move down only on *observed* failure of
-  that tier (non-zero exit, timeout, empty or off-brief report, `cannot
-  fetch`). Predicted slowness or unreliability is not a failure — do not
-  substitute a lower tier on a forecast. Invocation errors are not leaf
-  failures: if a headless run dies before the leaf starts (brief/report file
-  not found, cwd/path mistake), fix the paths to absolute and retry the same
-  tier once; descend only if the retry also fails, or the leaf itself
-  reports `cannot fetch`/empty/off-brief. The ladder applies **per source
-  URL**: a failure on one URL never demotes later URLs — each new source
-  starts again at the highest tier.
+  empty, off-brief or `cannot fetch`. Work down it **in order**, moving to the
+  next tier only on *observed* failure (non-zero exit, timeout, empty or
+  off-brief report, `cannot fetch`) — predicted slowness or unreliability is
+  not a failure. If a headless run dies before the leaf starts (missing
+  brief/report file, wrong cwd), fix the paths to absolute and retry the same
+  tier once; descend only if the retry also fails. The ladder applies **per
+  source URL**: a failure on one URL never demotes later URLs.
   1. **Identify your host, then use its headless CLI.** Check your own tool
      list and system prompt first — seconds, no shell investigation:
      - A native subagent/task tool is present: you are in a harness with

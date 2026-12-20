@@ -6,7 +6,8 @@
 // open the promising ones with ddg-read.mjs before relying on them.
 //
 // exit 0  ok (including "no results")
-// exit 2  DuckDuckGo served a bot challenge — wait ~30s, do not loop
+// exit 2  DuckDuckGo served a bot challenge — wait ~30s, do not loop.
+//         Results from pages already fetched are still printed.
 // exit 3  fetch/parse failure, or an unrecognised page
 // exit 4  robots.txt disallows the search host — do not work around it
 // exit 64 bad usage
@@ -100,6 +101,7 @@ function parseMaybeDouble(raw) {
 async function main() {
     const enc = new URLSearchParams({ q: query }).toString();
     const records = [];
+    let challengePage = 0;
 
     for (let pageI = 0; pageI < pages; pageI++) {
         const url = pageI === 0 ? `${BASE}?${enc}` : `${BASE}?${enc}&s=${pageI * 10}`;
@@ -125,9 +127,13 @@ async function main() {
         }
         const state = record.state;
         if (state === "challenge") {
-            process.stderr.write("ddg-search.mjs: DuckDuckGo served a bot challenge instead of results.\n");
-            process.stderr.write("Wait ~30 seconds (it clears by itself), then try again — once, not in a loop.\n");
-            return 2;
+            if (records.length === 0) {
+                process.stderr.write("ddg-search.mjs: DuckDuckGo served a bot challenge instead of results.\n");
+                process.stderr.write("Wait ~30 seconds (it clears by itself), then try again — once, not in a loop.\n");
+                return 2;
+            }
+            challengePage = pageI + 1;
+            break;
         }
         records.push(record);
         if (state === "empty") break;
@@ -158,6 +164,7 @@ async function main() {
     if (asJson) {
         process.stdout.write(JSON.stringify({
             query, pages, pagesFetched: records.length, state,
+            challenge: challengePage > 0,
             count: shown.length, found: merged.length,
             sponsored, results: shown,
         }, null, 2) + "\n");
@@ -187,7 +194,15 @@ async function main() {
         if (state === "partial") {
             process.stdout.write("(one page came back unrecognised; remaining results shown)\n");
         }
+        if (challengePage > 0) {
+            process.stdout.write(`(paging stopped at page ${challengePage}: bot challenge)\n`);
+        }
         process.stdout.write("Snippets are leads only — open the promising sources with ddg-read.mjs before using them as evidence.\n");
+    }
+    if (challengePage > 0) {
+        process.stderr.write(`ddg-search.mjs: page ${challengePage} hit a bot challenge during paging; results from earlier pages are shown above.\n`);
+        process.stderr.write("Wait ~30 seconds (it clears by itself), then retry the remaining pages — once, not in a loop.\n");
+        return 2;
     }
     return usable ? 0 : 3;
 }

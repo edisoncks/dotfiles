@@ -26,6 +26,7 @@ The output tells you the state of the search:
 |---|---|---|
 | results listed | normal | go to step 2 |
 | no results | the query matched nothing | rephrase, drop operators |
+| partial results | some pages could not be parsed | listed results are still leads; mention the gap if it matters |
 | bot challenge (exit 2) | DuckDuckGo asked for a human | wait ~30 seconds once, then retry; if it repeats, tell the user instead of looping |
 | unexpected page (exit 3) | markup changed or fetch failed | re-inspect with `--dump html` (see `references/ddg-lite-dom.md`) |
 | robots disallowed (exit 4) | the search host forbids this path | stop. Do not try another host, another user agent, or more stealth |

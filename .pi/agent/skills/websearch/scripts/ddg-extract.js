@@ -15,6 +15,7 @@
 
   const results = [];
   let cur = null;
+  let curHasDomain = false;
 
   document.querySelectorAll('table tr').forEach((tr) => {
     const a = tr.querySelector('a.result-link');
@@ -39,14 +40,16 @@
         /(^|\.)duckduckgo\.com$/.test(host) && /\/y\.js/.test(url);
 
       const linkText = tr.querySelector('td span.link-text');
+      const shownDomain = linkText ? clean(linkText.textContent) : '';
 
       cur = {
         title: label,
         url: url,
-        domain: linkText ? clean(linkText.textContent) : host,
+        domain: shownDomain || host,
         snippet: '',
         sponsored: !!sponsored,
       };
+      curHasDomain = !!shownDomain;
       // The snippet sometimes shares the anchor's own row.
       const ownSnippet = tr.querySelector('td.result-snippet');
       if (ownSnippet) cur.snippet = clean(ownSnippet.textContent);
@@ -58,7 +61,11 @@
     const sn = tr.querySelector('td.result-snippet');
     if (sn) cur.snippet = clean(sn.textContent);
     const lt = tr.querySelector('td span.link-text');
-    if (lt && !cur.domain) cur.domain = clean(lt.textContent);
+    const shownDomain = lt ? clean(lt.textContent) : '';
+    if (shownDomain && !curHasDomain) {
+      cur.domain = shownDomain;
+      curHasDomain = true;
+    }
   });
 
   const body = clean(document.body.innerText);
@@ -68,12 +75,13 @@
   const challengeText = /bots use duckduckgo|complete the following challenge|select all squares containing/i.test(body);
 
   let state;
-  if (challengeText || (title === 'DuckDuckGo' && !hasForm)) {
+  // Result rows win: challenge wording can appear in ordinary result snippets.
+  if (results.length > 0) {
+    state = 'ok';
+  } else if (challengeText || (title === 'DuckDuckGo' && !hasForm)) {
     // Verified signature: title is exactly "DuckDuckGo", the search form is
     // gone, body asks for a human. Clears by itself in roughly 30 seconds.
     state = 'challenge';
-  } else if (results.length > 0) {
-    state = 'ok';
   } else if (noResults) {
     // Positive signal required: a broken parser must NOT look like "no results".
     state = 'empty';

@@ -21,7 +21,7 @@ const EXTRACT_JS = path.join(SCRIPT_DIR, "ddg-extract.js");
 
 const BASE = (process.env.WEBSEARCH_BASE || "https://lite.duckduckgo.com/lite/").replace(/\/?$/, "/");
 let pages = 1;
-let max = 0;
+let max = null;
 let timeout = 30;
 let asJson = false;
 let noAds = false;
@@ -66,9 +66,9 @@ for (let i = 0; i < argv.length; i++) {
 
 if (!query) dieUsage("no query given");
 if (!/^\d+$/.test(String(pages)) || Number(pages) < 1) dieUsage("--pages must be a positive integer");
-if (!/^\d+$/.test(String(max))) dieUsage("--max must be a non-negative integer");
+if (max !== null && !/^\d+$/.test(String(max))) dieUsage("--max must be a non-negative integer");
 if (!/^\d+$/.test(String(timeout)) || Number(timeout) < 1) dieUsage("--timeout must be a positive integer");
-pages = Number(pages); max = Number(max); timeout = Number(timeout);
+pages = Number(pages); max = max === null ? null : Number(max); timeout = Number(timeout);
 
 let extractJs;
 try {
@@ -147,7 +147,7 @@ async function main() {
     const usable = states.some((s) => s === "ok" || s === "empty");
     const sponsored = merged.filter((r) => r.sponsored).length;
     let shown = merged.filter((r) => !(noAds && r.sponsored));
-    if (max) shown = shown.slice(0, max);
+    if (max !== null) shown = shown.slice(0, max);
     const sponsoredShown = shown.filter((r) => r.sponsored).length;
 
     let state = "ok";

@@ -47,8 +47,10 @@ obscura --stealth --obey-robots fetch "https://lite.duckduckgo.com/lite/?q=test"
 | challenge | exactly `DuckDuckGo` | **absent** | `Unfortunately, bots use DuckDuckGo too. Please complete the following challenge to confirm this search was made by a human. Select all squares containing a duck:` |
 | unknown | anything else | — | carries a 400-char excerpt |
 
-- The challenge is detected by the body text or by (title `DuckDuckGo` **and**
-  no search form). It can never be reported as "no results".
+- The challenge is detected only when no result rows were parsed, by the body
+  text or by (title `DuckDuckGo` **and** no search form), so challenge wording
+  in an ordinary snippet cannot mask real results. It can never be reported as
+  "no results".
 - The challenge **self-clears in about 30 seconds** and leaves no cookie
   (`--dump cookies` → `[]`). It appeared after a handful of odd `site:` probes,
   not from volume: 8 consecutive queries at ~1.2 s spacing were all normal.
@@ -71,8 +73,8 @@ obscura --stealth --obey-robots fetch "https://lite.duckduckgo.com/lite/?q=test"
   exit code `1`. `scrape` instead exits `0` and puts
   `Network error: Blocked by robots.txt: <url>` in that URL's `error` field.
   Both scripts detect either form and exit `4` instead of retrying, rehosting,
-  or turning up stealth. A refusal for one URL does not discard results for the
-  other URLs.
+  or turning up stealth. In `ddg-read.mjs`, a refusal for one URL does not
+  discard results for the other URLs.
 
 ## Extractor output
 
@@ -84,4 +86,5 @@ obscura --stealth --obey-robots fetch "https://lite.duckduckgo.com/lite/?q=test"
 ```
 
 `ddg-search.mjs` merges pages, de-dupes by URL (first wins), and prints either
-text or `--json`.
+text or `--json`. It stops paging after a page reports `empty`. In `--json`
+mode `pages` is the requested count and `pagesFetched` the number fetched.

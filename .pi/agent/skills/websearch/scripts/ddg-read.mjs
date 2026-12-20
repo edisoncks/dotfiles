@@ -22,7 +22,7 @@
 // other URLs' results.
 //
 // exit 0  ok (a failing individual URL is reported inline, not fatal)
-// exit 3  all URLs failed, or obscura/parse failure
+// exit 3  all URLs failed, or an unexpected script failure
 // exit 4  robots.txt disallowed at least one requested URL — do not work
 //         around it; other URLs are still read and reported
 // exit 64 bad usage
